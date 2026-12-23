@@ -2,17 +2,33 @@
 
 Stable entry point for the Vignali Lab AI assistant.
 
-The assistant itself runs on a lab workstation and is exposed through a Cloudflare Quick Tunnel,
-which draws a **new random hostname every time it restarts**. This repository hosts a tiny
-GitHub Pages redirect so the link published on the lab website never has to change:
+The assistant runs on a lab workstation behind a Cloudflare Quick Tunnel, which draws a new
+`*.trycloudflare.com` hostname every time it restarts. This repository holds two things:
 
-- `index.html` — reads `url.json` and forwards the visitor to the current address.
-- `url.json` — rewritten and pushed automatically by the workstation each time the tunnel starts.
+| File | Role |
+| --- | --- |
+| `url.json` | The pointer: the current hostname, whether the service is up, and when that was last written. Pushed automatically by `scripts/6_publish_url.ps1` on the workstation. |
+| `index.html` | The redirect page. Deployed to **Cloudflare Pages**, not to GitHub Pages. |
 
-Entry point: <https://pitt-vignali-lab.github.io/lab-ai/>
+## Why the page is not served from here
 
-Access to the assistant itself requires an account that a lab admin has approved; this page only
-forwards, it does not grant access.
+GitHub Pages builds through a `pages-build-deployment` Actions workflow, and this organisation
+disables Actions, so the build never runs (`gh api repos/pitt-vignali-lab/lab-ai/pages` reports
+`status: null` with zero builds). Rather than change the organisation's Actions policy for the
+sake of one static file, the page is hosted on Cloudflare Pages.
 
-> Note: GitHub Pages and the raw file are served through a CDN, so for a few minutes after a
-> restart this page can still point at the previous address.
+The page does **not** read the `url.json` sitting next to it. It is deployed once and fetches
+<https://raw.githubusercontent.com/pitt-vignali-lab/lab-ai/main/url.json> instead, because:
+
+- `raw.githubusercontent.com` serves straight from the repository - no Pages build, no Actions.
+- It sends `Access-Control-Allow-Origin: *`, so the cross-origin read is allowed.
+- Its 5-minute `Cache-Control` is defeated by a unique query string per load.
+
+So a tunnel restart only has to push `url.json`; the deployed page never needs redeploying.
+
+## Safety
+
+The page is public and forwards automatically, so it only follows a URL that is `https` and whose
+host ends in `.trycloudflare.com` or `.cfargotunnel.com`. Anything else is shown to the visitor
+instead of being followed, which keeps an edit to `url.json` from turning this into an open
+redirect. A pointer older than 24 hours is flagged as possibly stale rather than followed silently.

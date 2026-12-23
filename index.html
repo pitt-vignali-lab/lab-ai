@@ -23,6 +23,7 @@
   a.btn:hover { background: #388bfd; }
   .meta { margin-top: 2rem; font-size: .8rem; color: #6e7681; }
   .down { color: #f0883e; }
+  .stale { color: #d29922; }
   code { background: #161b22; padding: .15rem .4rem; border-radius: 4px; font-size: .85em; }
 </style>
 </head>
@@ -36,30 +37,103 @@
 </main>
 <script>
 // The assistant runs on a lab workstation behind a Cloudflare Quick Tunnel, which draws a new
-// hostname every time it restarts. This page reads the current one from url.json (cache-busted)
-// and forwards to it, so the link on the lab website never has to change.
-(async function () {
-  const msg = document.getElementById("msg");
-  const action = document.getElementById("action");
-  const meta = document.getElementById("meta");
-  try {
-    const res = await fetch("url.json?t=" + Date.now(), { cache: "no-store" });
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    const data = await res.json();
-    if (data.url && data.status === "online") {
-      msg.textContent = "Redirecting to the assistant\u2026";
-      action.innerHTML = '<a class="btn" href="' + data.url + '">Open now</a>';
-      meta.textContent = "Address last updated: " + (data.updated_at || "unknown");
-      setTimeout(function () { window.location.replace(data.url); }, 1200);
-    } else {
-      msg.innerHTML = '<span class="down">The assistant is offline right now.</span>';
-      action.textContent = "It is started from the lab workstation; please try again later.";
-      meta.textContent = "Last seen online: " + (data.updated_at || "unknown");
+// hostname every time it restarts. This page reads the current one and forwards to it, so the
+// link people bookmark never has to change.
+//
+// The pointer is fetched from raw.githubusercontent.com, NOT from a copy sitting next to this
+// file. This page is deployed once to a static host (Cloudflare Pages); a url.json deployed
+// alongside it would be frozen at deploy time, so every tunnel restart would need a redeploy.
+// raw.githubusercontent.com serves the file straight out of the repo - no Pages build and no
+// GitHub Actions involved, which matters because the organisation disables Actions. It sends
+// Access-Control-Allow-Origin: *, so the cross-origin read is allowed, and its 5-minute
+// Cache-Control is defeated by the unique query string below.
+(function () {
+  var POINTERS = [
+    "https://raw.githubusercontent.com/pitt-vignali-lab/lab-ai/main/url.json",
+    "url.json"   // fallback: only meaningful when this page is served from the repo itself
+  ];
+  // Only ever forward to a host we expect. This page is public and redirects automatically, so
+  // without this an edit to url.json would turn it into an open redirect.
+  var ALLOWED_SUFFIXES = [".trycloudflare.com", ".cfargotunnel.com"];
+  var STALE_AFTER_HOURS = 24;
+
+  var msg = document.getElementById("msg");
+  var action = document.getElementById("action");
+  var meta = document.getElementById("meta");
+
+  function isAcceptable(raw) {
+    var u;
+    try { u = new URL(raw); } catch (e) { return false; }
+    if (u.protocol !== "https:") return false;
+    for (var i = 0; i < ALLOWED_SUFFIXES.length; i++) {
+      if (u.hostname.endsWith(ALLOWED_SUFFIXES[i])) return true;
     }
-  } catch (err) {
-    msg.innerHTML = '<span class="down">Could not read the current address.</span>';
-    action.innerHTML = 'Please reload this page in a minute (<code>' + err.message + '</code>).';
+    return false;
   }
+
+  function showButton(url, label) {
+    var a = document.createElement("a");
+    a.className = "btn";
+    a.href = url;                 // set as a property, never built into innerHTML
+    a.textContent = label;
+    action.textContent = "";
+    action.appendChild(a);
+  }
+
+  function hoursSince(text) {
+    // url.json carries a local timestamp like "2026-12-22 18:32:45 ET", which Date cannot parse
+    // reliably, so compare only the date and clock parts we wrote ourselves.
+    var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(text || "");
+    if (!m) return null;
+    var then = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+    return (Date.now() - then.getTime()) / 36e5;
+  }
+
+  function fetchPointer(i) {
+    if (i >= POINTERS.length) {
+      msg.innerHTML = '<span class="down">Could not read the current address.</span>';
+      action.textContent = "Please reload this page in a minute.";
+      return;
+    }
+    var sep = POINTERS[i].indexOf("?") === -1 ? "?" : "&";
+    fetch(POINTERS[i] + sep + "t=" + Date.now(), { cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        var age = hoursSince(data.updated_at);
+        meta.textContent = "Address last updated: " + (data.updated_at || "unknown");
+
+        if (data.status !== "online" || !data.url) {
+          msg.innerHTML = '<span class="down">The assistant is offline right now.</span>';
+          action.textContent = "It is started from the lab workstation; please try again later.";
+          return;
+        }
+        if (!isAcceptable(data.url)) {
+          msg.innerHTML = '<span class="down">The published address does not look right.</span>';
+          action.textContent = "Not forwarding to it. Please tell whoever runs the workstation.";
+          return;
+        }
+        if (age !== null && age > STALE_AFTER_HOURS) {
+          msg.innerHTML = '<span class="stale">This address is more than ' + STALE_AFTER_HOURS +
+                          ' hours old and may no longer work.</span>';
+          showButton(data.url, "Try it anyway");
+          return;
+        }
+        msg.textContent = "Redirecting to the assistant\u2026";
+        showButton(data.url, "Open now");
+        setTimeout(function () { window.location.replace(data.url); }, 1200);
+      })
+      // Bracket notation, not .catch(...): "catch" is a reserved word in ES3-era parsers, which
+      // makes a plain .catch() unverifiable with the only JS engine on this machine (Windows
+      // JScript). Behaviour is identical in every browser, and unlike .then(ok, err) this still
+      // catches errors thrown inside the success handler, so a malformed url.json falls through
+      // to the next pointer instead of dead-ending.
+      ["catch"](function () { fetchPointer(i + 1); });
+  }
+
+  fetchPointer(0);
 })();
 </script>
 </body>
