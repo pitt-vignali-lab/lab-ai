@@ -45,8 +45,13 @@
 // alongside it would be frozen at deploy time, so every tunnel restart would need a redeploy.
 // raw.githubusercontent.com serves the file straight out of the repo - no Pages build and no
 // GitHub Actions involved, which matters because the organisation disables Actions. It sends
-// Access-Control-Allow-Origin: *, so the cross-origin read is allowed, and its 5-minute
-// Cache-Control is defeated by the unique query string below.
+// Access-Control-Allow-Origin: *, so the cross-origin read is allowed.
+//
+// Freshness, measured 2026-12-22: raw sends Cache-Control: max-age=300, which the unique query
+// string below defeats, but a push takes roughly 30-60s to show up on the raw endpoint at all.
+// So for up to about a minute after the tunnel restarts this page can still hand out the
+// previous hostname. That is the one rough edge of this design and it is why the button says
+// "Open now" rather than hiding the destination.
 (function () {
   var POINTERS = [
     "https://raw.githubusercontent.com/pitt-vignali-lab/lab-ai/main/url.json",

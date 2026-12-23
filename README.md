@@ -26,6 +26,10 @@ The page does **not** read the `url.json` sitting next to it. It is deployed onc
 
 So a tunnel restart only has to push `url.json`; the deployed page never needs redeploying.
 
+**Known lag.** Measured on 2026-12-22: a push takes about 30-60 seconds to appear on the raw
+endpoint, so for roughly a minute after a tunnel restart this page can still hand out the previous
+hostname. Reloading clears it.
+
 ## Safety
 
 The page is public and forwards automatically, so it only follows a URL that is `https` and whose
